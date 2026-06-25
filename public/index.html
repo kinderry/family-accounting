@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>家庭记账</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.prod.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/js/all.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.2.0"></script>
+    <link rel="stylesheet" href="css/style.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        primary: '#ff9eb5',
+                        primaryDark: '#ff7597',
+                        bg: '#fff5f7',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 text-gray-800 select-none">
+    <div id="app" class="h-screen flex flex-col max-w-md mx-auto bg-white shadow-xl relative overflow-hidden">
+        
+        <!-- Main Content Area -->
+        <div class="flex-1 overflow-y-auto pb-20 no-scrollbar">
+            
+            <!-- Home Page -->
+            <div v-if="currentTab === 'home'">
+                <!-- Header -->
+                <div class="bg-gradient-to-b from-white to-pink-50 p-4 pb-6">
+                    <div class="flex justify-between items-center mb-4 text-gray-500 text-sm">
+                        <div class="flex items-center space-x-2">
+                            <span>日常生活</span>
+                            <select v-model="selectedUser" class="bg-transparent text-xs font-bold text-primary outline-none">
+                                <option value="">全家账本</option>
+                                <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}的账本</option>
+                            </select>
+                        </div>
+                        <div class="flex space-x-3 items-center">
+                            <input type="file" ref="billImageInput" @change="handleImageUpload" accept="image/*" class="hidden">
+                            <button @click="$refs.billImageInput.click()" class="text-primary text-lg" title="图片记账">
+                                <i class="fas fa-camera"></i>
+                            </button>
+                            <button class="text-gray-400"><i class="fas fa-search"></i></button>
+                        </div>
+                    </div>
+                    
+                    <div class="bg-gradient-to-r from-pink-100 to-pink-200 rounded-2xl p-5 shadow-sm text-pink-900 relative overflow-hidden">
+                        <div class="absolute -right-4 -top-4 w-32 h-32 bg-pink-300 rounded-full opacity-20 blur-xl"></div>
+                        <div class="relative z-10">
+                            <div class="text-sm font-medium mb-1">{{ currentMonth }}月 · 支出</div>
+                            <div class="text-4xl font-bold mb-4">{{ formatMoney(monthlyStats.total_expense) }}</div>
+                            <div class="flex justify-between text-xs opacity-80">
+                                <span>收入 {{ formatMoney(monthlyStats.total_income) }}</span>
+                                <span>结余 {{ formatMoney(monthlyStats.total_income - monthlyStats.total_expense) }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Budget Section -->
+                <div class="px-4 mb-4">
+                    <div class="bg-white rounded-xl p-4 shadow-sm border border-gray-100">
+                        <div class="flex justify-between items-center mb-2">
+                            <span class="font-bold text-sm">本月预算</span>
+                            <span class="text-gray-400 text-xs" @click="openBudgetModal">{{ formatMoney(monthlyBudget) }} <i class="fas fa-edit"></i></span>
+                        </div>
+                        <div class="flex items-center space-x-4">
+                            <div class="relative w-12 h-12 flex items-center justify-center rounded-full"
+                                 :style="`background: conic-gradient(#ff9eb5 ${budgetPercentage}%, #f3f4f6 0)`">
+                                <div class="w-10 h-10 bg-white rounded-full absolute flex items-center justify-center">
+                                    <span class="text-[10px] font-bold text-primary">{{ budgetPercentage }}%</span>
+                                </div>
+                            </div>
+                            <div class="flex-1 flex justify-between text-xs">
+                                <div>
+                                    <div class="font-bold">{{ formatMoney(monthlyStats.total_expense) }}</div>
+                                    <div class="text-gray-400">已消费</div>
+                                </div>
+                                <div class="text-right">
+                                    <div class="font-bold text-green-500">{{ formatMoney(monthlyBudget - monthlyStats.total_expense) }}</div>
+                                    <div class="text-gray-400">剩余额度</div>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="mt-3 pt-3 border-t border-dashed border-gray-100 flex justify-between text-xs text-gray-500">
+                            <div class="flex items-center"><span class="w-2 h-2 rounded-full bg-yellow-400 mr-1"></span> 本月日均消费</div>
+                            <div>{{ formatMoney(monthlyStats.total_expense / 30) }}</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Recent Transactions -->
+                <div class="px-4">
+                    <div class="flex justify-between items-center mb-2">
+                        <span class="font-bold text-sm">近7天账单</span>
+                        <span class="text-xs text-gray-400" @click="openHistoryModal">全部账单 <i class="fas fa-chevron-right"></i></span>
+                    </div>
+                    
+                    <div v-for="(group, date) in recentGroupedTransactions" :key="date" class="mb-4">
+                        <div class="flex justify-between text-xs text-gray-400 mb-2 px-1">
+                            <span>{{ formatDate(date) }}</span>
+                            <span>支 {{ formatMoney(group.dailyExpense) }}</span>
+                        </div>
+                        <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                            <div v-for="t in group.list" :key="t.id" class="flex items-center p-3 border-b border-gray-50 last:border-0 active:bg-gray-50">
+                                <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-lg mr-3">
+                                    {{ t.category_icon || '📝' }}
+                                </div>
+                                <div class="flex-1" @click="openEditTransaction(t)">
+                                    <div class="text-sm font-medium">{{ t.category_name }} <span v-if="t.note" class="text-gray-400 text-xs">- {{ t.note }}</span></div>
+                                    <div class="text-xs text-gray-400">{{ t.user_name }} · {{ formatTime(t.date) }}</div>
+                                </div>
+                                <div class="font-bold" :class="t.type === 'expense' ? 'text-green-500' : 'text-red-500'">
+                                    {{ t.type === 'expense' ? '-' : '+' }}{{ formatMoney(t.amount) }}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Calendar Page -->
+            <div v-if="currentTab === 'calendar'" class="p-4">
+                <div class="flex justify-between items-center mb-4">
+                    <div class="flex items-center">
+                        <div class="relative mr-2">
+                            <div class="text-lg font-bold">{{ currentYear }}年{{ currentMonth }}月 <i class="fas fa-chevron-down text-xs"></i></div>
+                            <input type="month" v-model="currentMonthStr" class="absolute inset-0 opacity-0 w-full h-full z-10">
+                        </div>
+                        <select v-model="selectedUser" class="bg-transparent text-xs text-gray-400 outline-none relative z-20">
+                            <option value="">全家</option>
+                            <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option>
+                        </select>
+                    </div>
+                    <div class="flex space-x-2">
+                         <button @click="prevMonth" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center"><i class="fas fa-chevron-left text-xs"></i></button>
+                         <button @click="nextMonth" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center"><i class="fas fa-chevron-right text-xs"></i></button>
+                    </div>
+                </div>
+
+                <!-- Calendar Grid -->
+                <div class="bg-white rounded-xl shadow-sm p-2 mb-4">
+                    <div class="grid grid-cols-7 gap-1 text-center text-xs text-gray-400 mb-2">
+                        <div>日</div><div>一</div><div>二</div><div>三</div><div>四</div><div>五</div><div>六</div>
+                    </div>
+                    <div class="grid grid-cols-7 gap-1 text-center text-sm">
+                        <div v-for="day in calendarDays" :key="day.date" 
+                             class="h-14 flex flex-col items-center justify-center rounded-lg relative"
+                             :class="{'bg-pink-50 text-primary': isToday(day.date), 'opacity-30': !day.isCurrentMonth}"
+                             @click="selectDate(day.date)">
+                            <span class="font-medium">{{ day.day }}</span>
+                            <div class="flex flex-col items-center leading-none">
+                                <span v-if="day.expense" class="text-[8px] text-green-500 scale-75">-{{ Math.round(day.expense) }}</span>
+                                <span v-if="day.income" class="text-[8px] text-red-500 scale-75">+{{ Math.round(day.income) }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                
+                <div class="flex justify-between items-center text-xs text-gray-500 mb-2 px-2">
+                    <div>{{ selectedDate }}</div>
+                    <div>支出: {{ formatMoney(selectedDateStats.expense) }} 收入: {{ formatMoney(selectedDateStats.income) }}</div>
+                </div>
+
+                <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                    <div v-for="t in selectedDateTransactions" :key="t.id" class="flex items-center p-3 border-b border-gray-50 last:border-0" @click="openEditTransaction(t)">
+                         <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-lg mr-3">
+                             {{ t.category_icon || '📝' }}
+                         </div>
+                         <div class="flex-1">
+                             <div class="text-sm font-medium">{{ t.category_name }} <span v-if="t.note" class="text-gray-400 text-xs">- {{ t.note }}</span></div>
+                             <div class="text-xs text-gray-400 flex items-center">
+                                <span class="mr-2">{{ t.user_name }}</span>
+                                <span>{{ formatTime(t.date) }}</span>
+                             </div>
+                         </div>
+                         <div class="font-bold" :class="t.type === 'expense' ? 'text-green-500' : 'text-red-500'">
+                             {{ t.type === 'expense' ? '-' : '+' }}{{ formatMoney(t.amount) }}
+                         </div>
+                    </div>
+                    <div v-if="selectedDateTransactions.length === 0" class="p-4 text-center text-gray-400 text-sm">
+                        无记录
+                    </div>
+                </div>
+            </div>
+
+            <!-- Assets Page -->
+            <div v-if="currentTab === 'assets'" class="p-4 bg-gray-50 min-h-full">
+                <div class="flex justify-between items-center mb-4">
+                    <div class="text-xl font-bold">资产账户</div>
+                    <select v-model="assetSelectedUser" class="bg-transparent text-xs text-gray-400 outline-none">
+                        <option value="">全家资产</option>
+                        <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}的资产</option>
+                    </select>
+                </div>
+
+                <div class="bg-gradient-to-r from-blue-500 to-blue-400 rounded-2xl p-6 text-white shadow-lg mb-6">
+                    <div class="text-sm opacity-80 mb-1">净资产 (元)</div>
+                    <div class="text-3xl font-bold mb-4">{{ formatMoney(totalAssets) }}</div>
+                    <div class="flex space-x-4">
+                        <button @click="openTransferModal" class="flex-1 bg-white bg-opacity-20 hover:bg-opacity-30 rounded-lg py-2 text-sm flex items-center justify-center backdrop-blur-sm transition-all">
+                            <i class="fas fa-exchange-alt mr-2"></i> 转账
+                        </button>
+                        <button @click="openTransferHistory" class="flex-1 bg-white bg-opacity-20 hover:bg-opacity-30 rounded-lg py-2 text-sm flex items-center justify-center backdrop-blur-sm transition-all">
+                            <i class="fas fa-history mr-2"></i> 历史
+                        </button>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <div class="text-sm font-bold text-gray-500 mb-2">账户列表</div>
+                    <div v-for="acc in assetFilteredAccounts" :key="acc.id" class="bg-white p-4 rounded-xl shadow-sm flex items-center justify-between mb-2">
+                        <div class="flex items-center">
+                            <div class="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center text-blue-500 mr-3 text-lg">
+                                <i class="fas" :class="getAccountIcon(acc.type)"></i>
+                            </div>
+                            <div>
+                                <div class="font-medium">{{ acc.name }}</div>
+                                <div class="text-xs text-gray-400">{{ acc.user_name }}</div>
+                            </div>
+                        </div>
+                        <div class="text-right">
+                            <div class="font-bold">{{ formatMoney(acc.balance) }}</div>
+                            <div v-if="acc.type === 'stock'" class="text-xs mt-0.5 font-medium flex items-center justify-end" :class="acc.balance >= acc.principal ? 'text-red-500' : 'text-green-500'">
+                                <span class="mr-1">{{ acc.balance >= acc.principal ? '+' : '' }}{{ formatMoney(acc.balance - acc.principal) }}</span>
+                                <span class="bg-opacity-10 px-1 py-0.5 rounded text-[10px]" :class="acc.balance >= acc.principal ? 'bg-red-500' : 'bg-green-500'">{{ acc.balance >= acc.principal ? '+' : '' }}{{ acc.principal > 0 ? (((acc.balance - acc.principal) / acc.principal) * 100).toFixed(2) : '0.00' }}%</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Me Page -->
+            <div v-if="currentTab === 'me'" class="bg-gray-50 min-h-full">
+                <div class="bg-white p-6 pb-8 mb-2">
+                    <div class="flex items-center mb-6">
+                        <div class="w-16 h-16 rounded-full bg-gray-200 mr-4 overflow-hidden border-2 border-white shadow-md">
+                            <img src="https://ui-avatars.com/api/?name=Admin&background=random" alt="Avatar" class="w-full h-full object-cover">
+                        </div>
+                        <div>
+                            <div class="text-xl font-bold">家庭管理员</div>
+                            <div class="text-sm text-gray-500">已坚持记账 {{ daysSinceStart }} 天</div>
+                        </div>
+                    </div>
+                    
+                    <div class="flex justify-around text-center">
+                        <div>
+                            <div class="text-lg font-bold">{{ users.length }}</div>
+                            <div class="text-xs text-gray-400">家庭成员</div>
+                        </div>
+                        <div>
+                            <div class="text-lg font-bold">{{ accounts.length }}</div>
+                            <div class="text-xs text-gray-400">账户数量</div>
+                        </div>
+                        <div>
+                            <div class="text-lg font-bold">{{ formatMoney(monthlyStats.total_expense) }}</div>
+                            <div class="text-xs text-gray-400">本月支出</div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="mt-2 bg-white px-4 py-4 mb-2">
+                    <div class="text-sm font-bold mb-3 text-gray-500">家庭成员概况 (本月)</div>
+                    <div v-for="u in usersStats" :key="u.id" class="flex justify-between items-center py-3 border-b border-gray-50 last:border-0">
+                        <div class="flex items-center">
+                             <div class="w-10 h-10 rounded-full bg-pink-50 text-xl flex items-center justify-center mr-3">{{ u.avatar }}</div>
+                             <div class="text-sm font-medium">{{ u.name }}</div>
+                        </div>
+                        <div class="text-xs text-right">
+                            <div class="text-gray-500 mb-1">资产: <span class="font-bold text-gray-800">{{ formatMoney(u.assets) }}</span></div>
+                            <div class="text-gray-500">支出: <span class="font-bold text-primary">{{ formatMoney(u.expense) }}</span></div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="bg-white px-4 py-2">
+                    <div class="py-3 border-b border-gray-100 flex justify-between items-center" @click="openReportModal">
+                        <span class="text-sm"><i class="fas fa-chart-pie text-green-400 mr-2 w-5"></i> 月度汇总</span>
+                        <i class="fas fa-chevron-right text-gray-300 text-xs"></i>
+                    </div>
+                    <div class="py-3 border-b border-gray-100 flex justify-between items-center" @click="openUserModal">
+                        <span class="text-sm"><i class="fas fa-users text-blue-400 mr-2 w-5"></i> 家庭成员管理</span>
+                        <i class="fas fa-chevron-right text-gray-300 text-xs"></i>
+                    </div>
+                    <div class="py-3 border-b border-gray-100 flex justify-between items-center" @click="openCategoryModal">
+                        <span class="text-sm"><i class="fas fa-tags text-purple-400 mr-2 w-5"></i> 分类管理</span>
+                        <i class="fas fa-chevron-right text-gray-300 text-xs"></i>
+                    </div>
+                    <div class="py-3 border-b border-gray-100 flex justify-between items-center" @click="openAccountModal">
+                        <span class="text-sm"><i class="fas fa-credit-card text-orange-400 mr-2 w-5"></i> 账户管理</span>
+                        <i class="fas fa-chevron-right text-gray-300 text-xs"></i>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+
+        <!-- Transfer History Modal -->
+    <div v-if="showTransferHistoryModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+            <button @click="showTransferHistoryModal = false" class="text-gray-500"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold">转账历史</div>
+            <div class="w-6"></div>
+        </div>
+        
+        <div class="p-4 flex-1 overflow-y-auto">
+            <div v-if="transferHistory.length === 0" class="text-center text-gray-400 text-sm mt-10">
+                暂无转账记录
+            </div>
+            <div v-else class="space-y-3">
+                <div v-for="t in transferHistory" :key="t.id" class="bg-white p-3 rounded-xl border border-gray-100 shadow-sm">
+                     <div class="flex justify-between items-center mb-2">
+                         <div class="text-xs text-gray-400">{{ t.date }}</div>
+                         <div class="font-bold text-lg text-blue-500">{{ formatMoney(t.amount) }}</div>
+                     </div>
+                     <div class="flex items-center justify-between text-sm">
+                         <div class="flex items-center">
+                             <div class="flex flex-col items-center mr-2">
+                                 <span class="text-xs text-gray-500 mb-1">{{ t.from_user_name }}</span>
+                                 <span class="font-medium">{{ t.from_account_name }}</span>
+                             </div>
+                             <i class="fas fa-arrow-right text-gray-300 mx-2"></i>
+                             <div class="flex flex-col items-center ml-2">
+                                 <span class="text-xs text-gray-500 mb-1">{{ t.to_user_name }}</span>
+                                 <span class="font-medium">{{ t.to_account_name }}</span>
+                             </div>
+                         </div>
+                     </div>
+                     <div v-if="t.note" class="mt-2 text-xs text-gray-400 bg-gray-50 p-1 rounded">
+                         备注: {{ t.note }}
+                     </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Report Modal -->
+    <div v-if="showReportModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+            <button @click="showReportModal = false" class="text-gray-500"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold">月度汇总</div>
+            <div class="w-6"></div>
+        </div>
+        
+        <div class="p-4 flex-1 overflow-y-auto">
+            <!-- User Filter -->
+            <div class="mb-4">
+                <div class="flex overflow-x-auto hide-scrollbar space-x-2 pb-2">
+                    <div @click="reportSelectedUser = ''" 
+                         :class="{'bg-primary text-white': reportSelectedUser === '', 'bg-gray-100 text-gray-600': reportSelectedUser !== ''}"
+                         class="px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors">
+                        全家账本
+                    </div>
+                    <div v-for="u in users" :key="u.id" 
+                         @click="reportSelectedUser = u.id"
+                         :class="{'bg-primary text-white': reportSelectedUser === u.id, 'bg-gray-100 text-gray-600': reportSelectedUser !== u.id}"
+                         class="px-4 py-1.5 rounded-full text-sm font-medium whitespace-nowrap transition-colors flex items-center">
+                        <span class="mr-1">{{ u.avatar }}</span> {{ u.name }}
+                    </div>
+                </div>
+            </div>
+
+            <!-- Type Switcher -->
+            <div class="flex justify-center mb-4">
+                <div class="bg-gray-100 p-1 rounded-lg flex space-x-1">
+                    <button @click="reportType = 'expense'; fetchReportData()" 
+                            :class="{'bg-white shadow-sm text-primary font-bold': reportType === 'expense', 'text-gray-500': reportType !== 'expense'}"
+                            class="px-6 py-1.5 rounded-md text-sm transition-all">
+                        支出
+                    </button>
+                    <button @click="reportType = 'income'; fetchReportData()" 
+                            :class="{'bg-white shadow-sm text-primary font-bold': reportType === 'income', 'text-gray-500': reportType !== 'income'}"
+                            class="px-6 py-1.5 rounded-md text-sm transition-all">
+                        收入
+                    </button>
+                </div>
+            </div>
+
+            <!-- Month Range Picker -->
+            <div class="flex justify-center items-center mb-6 space-x-2">
+                <div class="relative bg-gray-100 rounded-lg px-3 py-1.5 flex items-center">
+                     <span class="font-bold text-gray-700 text-sm mr-1">{{ reportStartMonthStr }}</span>
+                     <i class="fas fa-chevron-down text-gray-400 text-[10px]"></i>
+                     <input type="month" v-model="reportStartMonthStr" class="absolute inset-0 opacity-0 w-full h-full">
+                </div>
+                <span class="text-gray-400 text-sm">至</span>
+                <div class="relative bg-gray-100 rounded-lg px-3 py-1.5 flex items-center">
+                     <span class="font-bold text-gray-700 text-sm mr-1">{{ reportEndMonthStr }}</span>
+                     <i class="fas fa-chevron-down text-gray-400 text-[10px]"></i>
+                     <input type="month" v-model="reportEndMonthStr" class="absolute inset-0 opacity-0 w-full h-full">
+                </div>
+            </div>
+
+            <!-- Total Amount -->
+            <div class="text-center mb-6">
+                <div class="text-xs text-gray-400 mb-1">总{{ reportType === 'expense' ? '支出' : '收入' }}</div>
+                <div class="text-3xl font-bold text-gray-800">{{ formatMoney(reportTotalAmount) }}</div>
+            </div>
+
+            <!-- Chart -->
+            <div class="mb-8 flex justify-center">
+                <div class="w-48 h-48 relative">
+                    <canvas id="reportChart"></canvas>
+                </div>
+            </div>
+
+            <!-- Category List -->
+            <div class="space-y-3">
+                <div v-for="item in reportData" :key="item.category_id" 
+                     @click="openCategoryDetails(item)"
+                     class="flex items-center justify-between bg-white p-3 rounded-xl shadow-sm border border-gray-50 active:bg-gray-50 cursor-pointer transition-colors">
+                    <div class="flex items-center flex-1">
+                        <div class="w-10 h-10 rounded-full flex items-center justify-center mr-3 text-white text-lg shadow-sm"
+                             :style="{ backgroundColor: item.color }">
+                            {{ item.category_icon }}
+                        </div>
+                        <div>
+                            <div class="text-sm font-medium text-gray-800">{{ item.category_name }}</div>
+                            <div class="text-xs text-gray-400 mt-0.5">{{ item.percentage }}%</div>
+                        </div>
+                    </div>
+                    <div class="flex items-center">
+                        <div class="font-bold text-gray-800 mr-2">{{ formatMoney(item.amount) }}</div>
+                        <i class="fas fa-chevron-right text-gray-300 text-xs"></i>
+                    </div>
+                </div>
+            </div>
+            
+            <div v-if="reportData.length === 0" class="text-center text-gray-400 text-sm mt-10">
+                该时间段暂无{{ reportType === 'expense' ? '支出' : '收入' }}数据
+            </div>
+        </div>
+    </div>
+
+    <!-- Category Details Modal -->
+    <div v-if="showCategoryDetailsModal" class="absolute inset-0 z-50 bg-gray-50 flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-white border-b border-gray-100 shadow-sm z-10">
+            <button @click="showCategoryDetailsModal = false" class="text-gray-500 w-8"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold text-center flex-1">
+                <span v-if="selectedCategoryDetails">{{ selectedCategoryDetails.category_name }} ({{ reportStartMonthStr }} 至 {{ reportEndMonthStr }})</span>
+            </div>
+            <div class="w-8"></div>
+        </div>
+        
+        <div class="flex-1 overflow-y-auto p-4">
+            <div v-if="selectedCategoryDetails" class="bg-white rounded-2xl p-6 shadow-sm mb-6 text-center">
+                <div class="w-16 h-16 rounded-full mx-auto flex items-center justify-center text-3xl text-white shadow-md mb-3"
+                     :style="{ backgroundColor: selectedCategoryDetails.color }">
+                    {{ selectedCategoryDetails.category_icon }}
+                </div>
+                <div class="text-sm text-gray-500 mb-1">本月总计</div>
+                <div class="text-3xl font-bold text-gray-800">{{ formatMoney(selectedCategoryDetails.amount) }}</div>
+                <div class="text-xs text-gray-400 mt-2">共 {{ categoryDetailsTransactions.length }} 笔记录</div>
+            </div>
+
+            <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden">
+                <div v-for="t in categoryDetailsTransactions" :key="t.id" class="flex items-center p-3 border-b border-gray-50 last:border-0" @click="openEditTransaction(t)">
+                    <div class="flex-1">
+                        <div class="text-sm font-medium text-gray-800">{{ formatDate(t.date) }} <span v-if="t.note" class="text-gray-400 text-xs ml-1">- {{ t.note }}</span></div>
+                        <div class="text-xs text-gray-400 flex items-center mt-0.5">
+                            <span class="mr-2"><i class="fas fa-user text-gray-300 mr-1"></i>{{ t.user_name }}</span>
+                            <span><i class="fas fa-clock text-gray-300 mr-1"></i>{{ formatTime(t.date) }}</span>
+                        </div>
+                    </div>
+                    <div class="font-bold text-gray-800">
+                        {{ formatMoney(t.amount) }}
+                    </div>
+                </div>
+                <div v-if="categoryDetailsTransactions.length === 0" class="p-8 text-center text-gray-400 text-sm">
+                    暂无明细数据
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add Transaction Modal -->
+        <div v-if="showAddModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+            <div class="p-4 flex justify-between items-center bg-gray-50">
+                <button @click="showAddModal = false" class="text-gray-500">取消</button>
+                <div class="flex bg-gray-200 rounded-lg p-1 text-sm">
+                    <button @click="newTransaction.type = 'expense'" :class="{'bg-white shadow-sm': newTransaction.type === 'expense'}" class="px-4 py-1 rounded-md transition-all">支出</button>
+                    <button @click="newTransaction.type = 'income'" :class="{'bg-white shadow-sm': newTransaction.type === 'income'}" class="px-4 py-1 rounded-md transition-all">收入</button>
+                </div>
+                <button @click="submitTransaction" class="text-primary font-bold">保存</button>
+            </div>
+
+            <div class="p-6 border-b border-gray-100 relative">
+                <div class="text-xs text-gray-400 mb-1">金额</div>
+                <div class="flex items-end border-b-2 border-primary pb-2" @click="openCalculator('transaction', newTransaction.amount)">
+                    <span class="text-3xl font-bold mr-2">¥</span>
+                    <input type="text" :value="calcTarget === 'transaction' && showCalculator ? calcDisplay : newTransaction.amount" readonly class="text-4xl font-bold w-full outline-none bg-transparent cursor-pointer" placeholder="0.00">
+                </div>
+                <button v-if="editingTransactionId" @click="deleteTransaction" class="absolute right-6 top-6 text-red-400 text-sm">
+                    <i class="fas fa-trash-alt mr-1"></i> 删除
+                </button>
+            </div>
+
+            <div class="flex-1 overflow-y-auto p-4">
+                <div class="grid grid-cols-4 gap-4 mb-6">
+                    <div v-for="cat in categories" :key="cat.id" 
+                         v-show="cat.type === newTransaction.type"
+                         @click="newTransaction.category_id = cat.id"
+                         class="flex flex-col items-center">
+                        <div class="w-12 h-12 rounded-full flex items-center justify-center text-xl mb-1 transition-all"
+                             :class="newTransaction.category_id === cat.id ? 'bg-primary text-white shadow-lg transform scale-110' : 'bg-gray-100 text-gray-500'">
+                            {{ cat.icon }}
+                        </div>
+                        <span class="text-xs text-gray-500">{{ cat.name }}</span>
+                    </div>
+                </div>
+                
+                <div class="space-y-4">
+                     <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <span class="text-sm text-gray-500">成员</span>
+                        <select v-model="newTransaction.user_id" class="bg-transparent text-right outline-none text-sm font-medium">
+                            <option v-for="user in users" :key="user.id" :value="user.id">{{ user.name }}</option>
+                        </select>
+                    </div>
+                     <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <span class="text-sm text-gray-500">账户</span>
+                        <select v-model="newTransaction.account_id" class="bg-transparent text-right outline-none text-sm font-medium">
+                            <option v-for="acc in availableAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+                        </select>
+                    </div>
+                     <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <span class="text-sm text-gray-500">日期</span>
+                        <input type="date" v-model="newTransaction.date" class="bg-transparent text-right outline-none text-sm font-medium">
+                    </div>
+                     <div class="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
+                        <span class="text-sm text-gray-500">备注</span>
+                        <input type="text" v-model="newTransaction.note" class="bg-transparent text-right outline-none text-sm font-medium" placeholder="写点什么...">
+                    </div>
+                </div>
+            </div>
+            
+        </div>
+
+        <!-- Budget Modal -->
+        <div v-if="showBudgetModal" class="absolute inset-0 z-50 bg-black bg-opacity-50 flex items-center justify-center p-4">
+            <div class="bg-white rounded-xl w-full max-w-sm p-6">
+                <div class="text-lg font-bold mb-4">设置本月预算</div>
+                <input type="number" v-model="newBudget" class="w-full border border-gray-200 rounded-lg p-3 mb-4 outline-none focus:border-primary" placeholder="输入金额">
+                <div class="flex space-x-3">
+                    <button @click="showBudgetModal = false" class="flex-1 py-2 bg-gray-100 rounded-lg text-gray-500">取消</button>
+                    <button @click="saveBudget" class="flex-1 py-2 bg-primary text-white rounded-lg">保存</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- User Management Modal -->
+        <div v-if="showUserModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+            <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+                <button @click="showUserModal = false"><i class="fas fa-arrow-left"></i></button>
+                <div class="font-bold">家庭成员管理</div>
+                <div class="w-6"></div>
+            </div>
+            <div class="p-4 flex-1 overflow-y-auto">
+                <div class="mb-6">
+                    <div class="text-sm text-gray-400 mb-2">{{ editingUserId ? '修改成员' : '添加新成员' }}</div>
+                    <div class="flex space-x-2 mb-2">
+                        <input type="text" v-model="newUser.name" class="flex-1 border border-gray-200 rounded-lg p-2 outline-none focus:border-primary" placeholder="成员名称">
+                        <input type="text" v-model="newUser.avatar" class="w-12 border border-gray-200 rounded-lg p-2 outline-none text-center" placeholder="🧑‍🦱">
+                        <button @click="addUser" class="bg-primary text-white px-4 rounded-lg">{{ editingUserId ? '保存' : '添加' }}</button>
+                        <button v-if="editingUserId" @click="cancelEdit" class="bg-gray-200 text-gray-600 px-4 rounded-lg">取消</button>
+                    </div>
+                    <div class="grid grid-cols-6 gap-2 bg-gray-50 p-2 rounded-lg">
+                        <div v-for="ava in availableAvatars" :key="ava" @click="newUser.avatar = ava" 
+                             class="text-2xl text-center cursor-pointer p-1 rounded hover:bg-white"
+                             :class="{'bg-white shadow-sm': newUser.avatar === ava}">
+                            {{ ava }}
+                        </div>
+                    </div>
+                </div>
+                <div class="space-y-3">
+                    <div v-for="u in users" :key="u.id" class="flex justify-between items-center bg-gray-50 p-3 rounded-lg">
+                        <div class="flex items-center">
+                            <span class="text-2xl mr-3">{{ u.avatar }}</span>
+                            <span class="font-medium">{{ u.name }}</span>
+                        </div>
+                        <div class="space-x-3">
+                             <button @click="editUser(u)" class="text-blue-400 text-sm"><i class="fas fa-edit"></i></button>
+                             <button @click="deleteUser(u.id)" class="text-red-400 text-sm"><i class="fas fa-trash"></i></button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- History/All Bills Modal -->
+        <div v-if="showHistoryModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+            <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+                <button @click="showHistoryModal = false"><i class="fas fa-arrow-left"></i></button>
+                <div class="font-bold">全部账单</div>
+                <div class="w-6"></div>
+            </div>
+            <div class="flex-1 overflow-y-auto p-4">
+                <div v-for="(group, date) in groupedTransactions" :key="date" class="mb-4">
+                    <div class="flex justify-between text-xs text-gray-400 mb-2 px-1">
+                        <span>{{ formatDate(date) }}</span>
+                        <span>支 {{ formatMoney(group.dailyExpense) }}</span>
+                    </div>
+                    <div class="bg-white rounded-xl shadow-sm border border-gray-100 overflow-hidden cursor-pointer">
+                        <div v-for="t in group.list" :key="t.id" class="flex items-center p-3 border-b border-gray-50 last:border-0 hover:bg-gray-50 transition-colors" @click="openEditTransaction(t)">
+                            <div class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-lg mr-3">
+                                {{ t.category_icon || '📝' }}
+                            </div>
+                            <div class="flex-1">
+                                <div class="text-sm font-medium">{{ t.category_name }} <span v-if="t.note" class="text-gray-400 text-xs">- {{ t.note }}</span></div>
+                                <div class="text-xs text-gray-400">{{ t.user_name }} · {{ formatTime(t.date) }}</div>
+                            </div>
+                            <div class="font-bold" :class="t.type === 'expense' ? 'text-green-500' : 'text-red-500'">
+                                {{ t.type === 'expense' ? '-' : '+' }}{{ formatMoney(t.amount) }}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Bottom Navigation -->
+        <div class="h-16 bg-white border-t border-gray-100 flex justify-around items-center px-2 text-[10px] text-gray-400 z-40">
+            <button @click="currentTab = 'home'" class="flex flex-col items-center w-16" :class="{'text-primary': currentTab === 'home'}">
+                <i class="fas fa-home text-xl mb-1"></i>
+                <span>首页</span>
+            </button>
+            <button @click="currentTab = 'calendar'" class="flex flex-col items-center w-16" :class="{'text-primary': currentTab === 'calendar'}">
+                <i class="fas fa-calendar-alt text-xl mb-1"></i>
+                <span>日历</span>
+            </button>
+            
+            <button @click="openAddModal" class="w-12 h-12 bg-gradient-to-tr from-primary to-primaryDark rounded-full flex items-center justify-center text-white shadow-lg transform -translate-y-4 border-4 border-white">
+                <i class="fas fa-pen-nib text-lg"></i>
+            </button>
+            
+            <button @click="currentTab = 'assets'" class="flex flex-col items-center w-16" :class="{'text-primary': currentTab === 'assets'}">
+                <i class="fas fa-wallet text-xl mb-1"></i>
+                <span>资产</span>
+            </button>
+            <button @click="currentTab = 'me'" class="flex flex-col items-center w-16" :class="{'text-primary': currentTab === 'me'}">
+                <i class="fas fa-user text-xl mb-1"></i>
+                <span>我的</span>
+            </button>
+        </div>
+
+    <!-- Transfer Modal -->
+    <div v-if="showTransferModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+            <button @click="showTransferModal = false" class="text-gray-500"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold">转账</div>
+            <div class="w-6"></div>
+        </div>
+        
+        <div class="p-4 bg-gray-50 flex-1">
+            <div class="bg-white rounded-xl p-4 shadow-sm mb-4">
+                <div class="flex items-center justify-between mb-4">
+                    <div class="flex flex-col flex-1">
+                        <span class="text-xs text-gray-500 mb-1">转出账户</span>
+                        <select v-model="newTransfer.from_user_id" class="border-b border-gray-200 py-1 outline-none text-xs text-gray-400 bg-transparent mb-1">
+                            <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option>
+                        </select>
+                        <select v-model="newTransfer.from_account_id" class="border-b border-gray-200 py-1 outline-none text-sm font-bold bg-transparent">
+                            <option v-for="acc in transferFromAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+                        </select>
+                    </div>
+                    <div class="mx-4 text-blue-500 text-xl"><i class="fas fa-arrow-right"></i></div>
+                    <div class="flex flex-col flex-1 text-right">
+                        <span class="text-xs text-gray-500 mb-1">转入账户</span>
+                        <select v-model="newTransfer.to_user_id" class="border-b border-gray-200 py-1 outline-none text-xs text-gray-400 bg-transparent text-right mb-1" dir="rtl">
+                            <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option>
+                        </select>
+                        <select v-model="newTransfer.to_account_id" class="border-b border-gray-200 py-1 outline-none text-sm font-bold bg-transparent text-right" dir="rtl">
+                            <option v-for="acc in transferToAccounts" :key="acc.id" :value="acc.id">{{ acc.name }}</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                    <div class="text-xs text-gray-400 mb-1">金额</div>
+                    <div class="flex items-end border-b-2 border-primary pb-2">
+                        <span class="text-2xl font-bold mr-2">¥</span>
+                        <input type="number" v-model="newTransfer.amount" class="text-3xl font-bold w-full outline-none bg-transparent" placeholder="0.00">
+                    </div>
+                </div>
+
+                <div class="mb-4">
+                     <div class="text-xs text-gray-400 mb-1">日期</div>
+                     <input type="date" v-model="newTransfer.date" class="w-full border-b border-gray-200 py-2 outline-none text-sm bg-transparent">
+                </div>
+                
+                <div class="mb-2">
+                     <div class="text-xs text-gray-400 mb-1">备注</div>
+                     <input type="text" v-model="newTransfer.note" class="w-full border-b border-gray-200 py-2 outline-none text-sm bg-transparent" placeholder="选填">
+                </div>
+            </div>
+            
+            <button @click="submitTransfer" class="w-full py-3 bg-primary text-white rounded-xl font-bold shadow-lg">确认转账</button>
+        </div>
+    </div>
+
+    <!-- Category Management Modal -->
+    <div v-if="showCategoryModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+            <button @click="showCategoryModal = false" class="text-gray-500"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold">分类管理</div>
+            <div class="w-6"></div>
+        </div>
+        
+        <div class="p-4 bg-gray-50">
+            <div class="flex space-x-2 mb-4">
+                 <button @click="newCategory.type = 'expense'" :class="{'bg-primary text-white shadow-md': newCategory.type === 'expense', 'bg-white text-gray-500': newCategory.type !== 'expense'}" class="flex-1 py-2 rounded-lg transition-all text-sm font-medium">支出</button>
+                 <button @click="newCategory.type = 'income'" :class="{'bg-primary text-white shadow-md': newCategory.type === 'income', 'bg-white text-gray-500': newCategory.type !== 'income'}" class="flex-1 py-2 rounded-lg transition-all text-sm font-medium">收入</button>
+            </div>
+            
+            <div class="bg-white rounded-xl p-4 shadow-sm">
+                <div class="text-sm font-bold mb-3 text-gray-700">{{ editingCategoryId ? '修改分类' : '添加分类' }}</div>
+                <div class="flex items-center space-x-3 mb-3">
+                    <input type="text" v-model="newCategory.icon" class="w-10 h-10 text-center border border-gray-200 rounded-lg text-xl outline-none focus:border-primary" placeholder="📝">
+                    <input type="text" v-model="newCategory.name" class="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary" placeholder="分类名称">
+                </div>
+                <div class="grid grid-cols-8 gap-2 mb-3 bg-gray-50 p-2 rounded-lg max-h-32 overflow-y-auto overflow-x-hidden">
+                     <div v-for="icon in availableCategoryIcons" :key="icon" @click="newCategory.icon = icon"
+                          class="text-xl text-center cursor-pointer p-1 rounded hover:bg-white"
+                          :class="{'bg-white shadow-sm': newCategory.icon === icon}">
+                         {{ icon }}
+                     </div>
+                </div>
+                <div class="flex justify-end space-x-2">
+                    <button v-if="editingCategoryId" @click="cancelCategoryEdit" class="px-3 py-1 text-xs text-gray-400 bg-gray-100 rounded">取消</button>
+                    <button @click="saveCategory" class="px-4 py-1 text-xs text-white bg-primary rounded shadow-sm">保存</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-4">
+            <div class="grid grid-cols-1 gap-2">
+                <div v-for="cat in categories" :key="cat.id" v-show="cat.type === newCategory.type" class="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-lg shadow-sm">
+                    <div class="flex items-center">
+                        <div class="w-8 h-8 rounded-full bg-gray-50 flex items-center justify-center mr-3">{{ cat.icon }}</div>
+                        <span class="text-sm font-medium text-gray-700">{{ cat.name }}</span>
+                    </div>
+                    <div class="flex space-x-3">
+                        <button @click="editCategory(cat)" class="text-blue-400 text-sm"><i class="fas fa-edit"></i></button>
+                        <button @click="deleteCategory(cat.id)" class="text-red-400 text-sm"><i class="fas fa-trash-alt"></i></button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Account Management Modal -->
+    <div v-if="showAccountModal" class="absolute inset-0 z-50 bg-white flex flex-col">
+        <div class="p-4 flex justify-between items-center bg-gray-50 border-b border-gray-100">
+            <button @click="showAccountModal = false" class="text-gray-500"><i class="fas fa-arrow-left"></i></button>
+            <div class="font-bold">账户管理</div>
+            <div class="w-6"></div>
+        </div>
+        
+        <div class="p-4 bg-gray-50">
+            <div class="bg-white rounded-xl p-4 shadow-sm">
+                <div class="text-sm font-bold mb-3 text-gray-700">{{ editingAccountId ? '修改账户' : '添加账户' }}</div>
+                <div class="space-y-3 mb-3">
+                    <div class="flex items-center space-x-2">
+                        <span class="text-xs text-gray-500 w-10">名称</span>
+                        <input type="text" v-model="newAccount.name" class="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary" placeholder="账户名称">
+                    </div>
+                    <div class="flex items-center space-x-2">
+                         <span class="text-xs text-gray-500 w-10">类型</span>
+                         <div class="flex-1 grid grid-cols-3 gap-2 bg-gray-50 p-2 rounded-lg">
+                             <div v-for="t in accountTypes" :key="t.type" @click="newAccount.type = t.type"
+                                  class="flex flex-col items-center p-2 rounded cursor-pointer transition-all"
+                                  :class="newAccount.type === t.type ? 'bg-white shadow-sm text-primary' : 'text-gray-400 hover:bg-gray-100'">
+                                 <i :class="['fas', t.icon, 'text-lg mb-1']"></i>
+                                 <span class="text-[10px]">{{ t.label }}</span>
+                             </div>
+                         </div>
+                    </div>
+                    <div class="flex items-center space-x-2" v-if="newAccount.type === 'stock'">
+                         <span class="text-xs text-gray-500 w-10">本金</span>
+                         <div class="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus-within:border-primary cursor-pointer">
+                             <input type="number" v-model="newAccount.principal" class="w-full outline-none bg-transparent cursor-pointer" placeholder="0.00">
+                         </div>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                         <span class="text-xs text-gray-500 w-10">{{ newAccount.type === 'stock' ? '现值' : '余额' }}</span>
+                         <div class="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm focus-within:border-primary cursor-pointer" @click="openCalculator('account', newAccount.balance)">
+                             <input type="text" :value="calcTarget === 'account' && showCalculator ? calcDisplay : newAccount.balance" readonly class="w-full outline-none bg-transparent cursor-pointer" placeholder="0.00">
+                         </div>
+                    </div>
+                    <div class="flex items-center space-x-2">
+                         <span class="text-xs text-gray-500 w-10">归属</span>
+                         <select v-model="newAccount.user_id" class="flex-1 border border-gray-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-primary bg-white">
+                             <option v-for="u in users" :key="u.id" :value="u.id">{{ u.name }}</option>
+                         </select>
+                    </div>
+                </div>
+                <div class="flex justify-end space-x-2">
+                    <button v-if="editingAccountId" @click="cancelAccountEdit" class="px-3 py-1 text-xs text-gray-400 bg-gray-100 rounded">取消</button>
+                    <button @click="saveAccount" class="px-4 py-1 text-xs text-white bg-primary rounded shadow-sm">保存</button>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex-1 overflow-y-auto p-4">
+            <div class="grid grid-cols-1 gap-2">
+                <div v-for="acc in accounts" :key="acc.id" class="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-lg shadow-sm">
+                    <div class="flex items-center">
+                        <div class="w-8 h-8 rounded-full bg-blue-50 text-blue-500 flex items-center justify-center mr-3 text-xs">
+                            <i v-if="acc.type === 'cash'" class="fas fa-money-bill-wave"></i>
+                            <i v-else-if="acc.type === 'bank'" class="fas fa-university"></i>
+                            <i v-else-if="acc.type === 'alipay'" class="fab fa-alipay"></i>
+                            <i v-else-if="acc.type === 'wechat'" class="fab fa-weixin"></i>
+                            <i v-else-if="acc.type === 'credit'" class="fas fa-credit-card"></i>
+                            <i v-else-if="acc.type === 'stock'" class="fas fa-chart-line"></i>
+                            <i v-else class="fas fa-wallet"></i>
+                        </div>
+                        <div>
+                            <div class="text-sm font-medium text-gray-700">{{ acc.name }}</div>
+                            <div class="text-xs text-gray-400">余额: {{ formatMoney(acc.balance) }} · {{ acc.user_name }}</div>
+                        </div>
+                    </div>
+                    <div class="flex space-x-3">
+                        <button @click="editAccount(acc)" class="text-blue-400 text-sm"><i class="fas fa-edit"></i></button>
+                        <button @click="deleteAccount(acc.id)" class="text-red-400 text-sm"><i class="fas fa-trash-alt"></i></button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- Number Pad (Calculator) Global -->
+    <div v-if="showCalculator" class="bg-gray-100 p-2 pb-6 absolute bottom-0 left-0 right-0 shadow-2xl rounded-t-2xl transition-transform duration-300" style="z-index: 100;">
+        <div class="flex justify-between items-center px-4 py-2 border-b border-gray-200 mb-2">
+            <span class="text-sm font-bold text-gray-500">计算器</span>
+            <button @click="closeCalculator" class="text-primary font-bold">完成</button>
+        </div>
+        <div class="grid grid-cols-4 gap-2">
+            <button @click="calcInput('7')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">7</button>
+            <button @click="calcInput('8')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">8</button>
+            <button @click="calcInput('9')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">9</button>
+            <button @click="calcInput('C')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium text-red-400 active:bg-gray-50">C</button>
+            
+            <button @click="calcInput('4')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">4</button>
+            <button @click="calcInput('5')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">5</button>
+            <button @click="calcInput('6')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">6</button>
+            <button @click="calcOp('+')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium text-primary active:bg-gray-50">+</button>
+            
+            <button @click="calcInput('1')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">1</button>
+            <button @click="calcInput('2')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">2</button>
+            <button @click="calcInput('3')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">3</button>
+            <button @click="calcOp('-')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium text-primary active:bg-gray-50">-</button>
+            
+            <button @click="calcInput('.')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">.</button>
+            <button @click="calcInput('0')" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50">0</button>
+            <button @click="calcDelete()" class="bg-white py-4 rounded-lg shadow-sm text-xl font-medium active:bg-gray-50"><i class="fas fa-backspace"></i></button>
+            <button @click="calcEval()" class="bg-primary py-4 rounded-lg shadow-sm text-xl font-bold text-white active:bg-primaryDark">=</button>
+        </div>
+    </div>
+    
+    <!-- Global Toast/Loading -->
+    <transition 
+        enter-active-class="transition duration-300 ease-out" 
+        enter-from-class="opacity-0 scale-95" 
+        enter-to-class="opacity-100 scale-100" 
+        leave-active-class="transition duration-200 ease-in" 
+        leave-from-class="opacity-100 scale-100" 
+        leave-to-class="opacity-0 scale-95">
+        <div v-if="toast.show" class="absolute inset-0 z-[100] flex items-center justify-center p-4 pointer-events-none">
+            <!-- Optional overlay for loading -->
+            <div v-if="toast.loading" class="absolute inset-0 bg-black bg-opacity-20 pointer-events-auto transition-opacity"></div>
+            
+            <div class="text-white px-6 py-6 rounded-2xl shadow-2xl max-w-[80%] relative pointer-events-auto flex flex-col items-center text-center transform transition-colors duration-300"
+                 :class="{'bg-gray-800 bg-opacity-90': toast.type === 'info', 'bg-green-500 bg-opacity-95': toast.type === 'success', 'bg-red-500 bg-opacity-95': toast.type === 'error'}">
+                
+                <div v-if="toast.loading" class="mb-3 animate-spin rounded-full h-8 w-8 border-4 border-white border-t-transparent"></div>
+                <div v-else-if="toast.type === 'success'" class="mb-3 text-4xl"><i class="fas fa-check-circle"></i></div>
+                <div v-else-if="toast.type === 'error'" class="mb-3 text-4xl"><i class="fas fa-times-circle"></i></div>
+                <div v-else class="mb-3 text-4xl"><i class="fas fa-info-circle"></i></div>
+                
+                <div class="whitespace-pre-line text-sm font-medium leading-relaxed">{{ toast.message }}</div>
+                
+                <!-- Optional close button for non-loading toasts -->
+                <button v-if="!toast.loading" @click="hideToast" class="absolute top-2 right-3 text-white opacity-50 hover:opacity-100 p-2">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+        </div>
+    </transition>
+
+    </div>
+    
+    <script src="js/app.js"></script>
+</body>
+</html>
